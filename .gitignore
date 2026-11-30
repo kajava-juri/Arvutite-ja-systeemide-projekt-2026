@@ -44,3 +44,5 @@ fp-info-cache
 
 *.obsidian
 **/__pycache__/
+
+!docs/**/*.xml
