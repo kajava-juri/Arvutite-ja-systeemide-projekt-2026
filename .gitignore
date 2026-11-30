@@ -43,5 +43,6 @@ fp-info-cache
 *.kicad_prl
 
 *.obsidian
+**/__pycache__/
 
 !docs/**/*.xml

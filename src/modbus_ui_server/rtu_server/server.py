@@ -12,6 +12,7 @@ added request logging hooks and register decoding via REGISTER_MAP.
 
 from collections.abc import Callable
 from dataclasses import dataclass
+import time
 
 import modbus_tk
 import modbus_tk.defines as cst
@@ -52,8 +53,22 @@ class ModbusRtuUIServer:
         install_hook("modbus.ModbusBlock.setitem", self.handle_set_item)
 
         self.logger = modbus_tk.utils.create_logger(name="console", record_format="%(message)s")
-        self.server = modbus_rtu.RtuServer(serial.Serial(self.port, baudrate=self.baudrate, parity=self.parity, bytesize=8, stopbits=self.stopbits),
-                                           error_on_missing_slave=False)
+        self.server = modbus_rtu.RtuServer(self.open_serial_with_retry(), error_on_missing_slave=False)
+
+    def open_serial_with_retry(self, delay=1):
+        ser = serial.Serial()
+        ser.port = self.port
+        ser.baudrate = self.baudrate
+        ser.parity = self.parity
+        ser.bytesize = 8
+        ser.stopbits = self.stopbits
+        while True:
+            try:
+                ser.open()
+                return ser
+            except serial.SerialException as e:
+                self.logger.error(f"Failed to open serial port {self.port}: {e}. Retrying in {delay} seconds...")
+            time.sleep(delay)
 
     def handle_raw_request(self, args):
         """Full frame from the wire: [addr][PDU...][CRC lo][CRC hi]"""
