@@ -1,5 +1,6 @@
 #include "qbm68.h"
 #include "modbus/modbus.h"
+#include <stdio.h>
 
 static void on_pressure(ModbusResult *res, void *user)
 {

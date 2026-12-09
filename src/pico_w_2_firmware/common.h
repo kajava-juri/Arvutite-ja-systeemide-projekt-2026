@@ -2,7 +2,11 @@
 #define COMMON_H
 
 #include "pico/stdlib.h"
+
+#ifdef CYW43_WL_GPIO_LED_PIN
 #include "pico/cyw43_arch.h"
+#endif
+
 #include "hardware/uart.h"
 #include "hardware/gpio.h"
 
@@ -32,5 +36,19 @@
 #define MOTOR_MAX_PWM 100
 
 #define GET_PWM_NORMALIZED(val) (MOTOR_MIN_PWM) + ((val) * ((MOTOR_MAX_PWM) - (MOTOR_MIN_PWM)))
+
+#define MACRO(num, str) {\
+			printf("%d", num);\
+			printf(" is");\
+			printf(" %s number", str);\
+			printf("\n");\
+		   }
+
+
+#ifdef CYW43_WL_GPIO_LED_PIN
+    #define BOARD_LED_SET(on) (cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, on))
+#else
+    #define BOARD_LED_SET(on) (gpio_put(PICO_DEFAULT_LED_PIN, on))
+#endif
 
 #endif // COMMON_H
