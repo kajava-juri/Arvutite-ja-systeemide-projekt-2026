@@ -19,7 +19,6 @@
 #define IN2_PIN 8   // Direction B
 
 #define PWM_FREQUENCY_HZ 25000
-
 // Last 4 KB sector of flash for data storage
 #define DATA_FLASH_OFFSET (PICO_FLASH_SIZE_BYTES - FLASH_SECTOR_SIZE)
 #define ENCODER_SAVE_DELAY_MS 10000
@@ -34,7 +33,7 @@ typedef struct {
 } encoder_storage_t;
 
 static int previous_value = 1;
-static uint32_t rotary_value = 0; // Start at max speed
+static uint32_t rotary_value = 100;
 static bool save_pending = false;
 static absolute_time_t save_deadline;
 static uint32_t pwm_wrap;
@@ -175,7 +174,7 @@ void core1_entry() {
             }
 
             uart_puts(UART_ID, "Updating motor speed based on rotary encoder value\n");
-            set_motor_speed(pid.output);
+            set_motor_speed(rotary_value);
 
         }
         

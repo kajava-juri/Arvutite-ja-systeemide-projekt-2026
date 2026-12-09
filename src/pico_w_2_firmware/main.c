@@ -10,6 +10,19 @@
 #include "devices/modbus_interface.h"
 #include "drivers/rotary_encoder.h"
 
+static void board_led_init()
+{
+    // Initialise the Wi-Fi chip
+    #ifdef CYW43_WL_GPIO_LED_PIN
+    if (cyw43_arch_init()) {
+        uart_puts(UART_ID, "Wi-Fi init failed\n");
+    }
+    #else
+    gpio_init(PICO_DEFAULT_LED_PIN);
+    gpio_set_dir(PICO_DEFAULT_LED_PIN, GPIO_OUT);
+    #endif
+}
+
 static int rtu_read(void *dev, uint8_t *buffer, size_t max_length)
 {
     return max485_receive_data((Max485State *)dev, buffer, MODBUS_RTU_FRAME_START_END_DELAY_MS * 1000, max_length);
@@ -34,11 +47,7 @@ int main()
 {
     stdio_init_all();
 
-    // Initialise the Wi-Fi chip
-    if (cyw43_arch_init()) {
-        uart_puts(UART_ID, "Wi-Fi init failed\n");
-        return -1;
-    }
+    board_led_init();
 
     queue_t qbm68_publish_q;
     queue_t modbus_request_q;
@@ -47,8 +56,9 @@ int main()
     queue_init(&sensor_data_q, sizeof(SensorData), 1);
     queue_init(&modbus_request_q, sizeof(ModbusRequest), 3);
     
-    // Example to turn on the Pico W LED
-    cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, 1);
+    #ifdef CYW43_WL_GPIO_LED_PIN
+    BOARD_LED_SET(1);
+    #endif
 
     Max485State max485_state = {0};
 
@@ -130,12 +140,12 @@ int main()
         } else if (modbus_res >= 0) {   // your "valid reply received" code
             error_active = false;
             led_on = true;                          // back to solid on
-            cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, led_on);
+            BOARD_LED_SET(led_on);
         }
 
         if (error_active && time_reached(next_toggle)) {
             led_on = !led_on;
-            cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, led_on);
+            BOARD_LED_SET(led_on);
             next_toggle = make_timeout_time_ms(ERROR_BLINK_MS);
         }
 

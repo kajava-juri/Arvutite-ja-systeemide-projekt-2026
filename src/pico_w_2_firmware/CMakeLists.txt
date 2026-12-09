@@ -23,7 +23,7 @@ if (EXISTS ${picoVscode})
     include(${picoVscode})
 endif()
 # ====================================================================================
-set(PICO_BOARD pico2_w CACHE STRING "Board type")
+set(PICO_BOARD pico_w CACHE STRING "Board type")
 
 # Pull in Raspberry Pi Pico SDK (must be before project)
 include(pico_sdk_import.cmake)
@@ -68,9 +68,11 @@ target_include_directories(pico_w_2_firmware PRIVATE
 )
 
 # Add any user requested libraries
-target_link_libraries(pico_w_2_firmware 
+if(PICO_CYW43_SUPPORTED)
+    target_link_libraries(pico_w_2_firmware
         pico_cyw43_arch_none
-        )
+    )
+endif()
 
 pico_add_extra_outputs(pico_w_2_firmware)
 
