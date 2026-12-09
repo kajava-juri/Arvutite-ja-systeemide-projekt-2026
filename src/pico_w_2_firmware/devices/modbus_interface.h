@@ -8,13 +8,17 @@
 #define INTERFACE_REG_SETPOINT 1
 
 #define INTERFACE_CONFIG_OFFSET 20
-#define INTEFACE_CONFIG_REG_SETPOINT 0
-#define INTEFACE_CONFIG_REG_MODE 1
+#define INTERFACE_CONFIG_REG_SETPOINT 0
+#define INTERFACE_CONFIG_REG_MODE 1
+#define INTERFACE_CONFIG_REG_COUNT 2
 
 typedef struct {
     uint16_t reg_address;
-    uint16_t reg_value;
-} PublishData;
+    int type; // write single = 0, read config = 1
+    union {
+        uint16_t reg_value; // type = 0
+    };
+} RequestData;
 
 typedef struct {
     ModbusContext   *mb;
@@ -22,8 +26,11 @@ typedef struct {
     bool            pending;
     uint32_t        last_request_ms;
 
-    queue_t         publish_q; // Queue items must be of type PublishData`
+    queue_t         request_q; // Queue items must be of type RequestData`
     uint            queue_size;
+
+    uint16_t        setpoint;
+    uint16_t        mode;
 
     ModbusStatus   last_status;
 } InterfaceSlave;

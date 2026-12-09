@@ -17,6 +17,17 @@
 #define BAUD_RATE 115200 // 115200
 #define BAUD_RATE_MAX485 9600
 
+// Debug output over UART_ID. Set to 0 (e.g. -DDEBUG_UART_ENABLE=0) to compile out all DEBUG_PUTS calls.
+#ifndef DEBUG_UART_ENABLE
+#define DEBUG_UART_ENABLE 1
+#endif
+
+#if DEBUG_UART_ENABLE
+    #define DEBUG_PUTS(s) uart_puts(UART_ID, (s))
+#else
+    #define DEBUG_PUTS(s) ((void)0)
+#endif
+
 // Use pins 0 and 1 for UART0
 // Pins can be changed, see the GPIO function select table in the datasheet for information on GPIO assignments
 #define UART_TX_PIN 0
@@ -37,13 +48,20 @@
 
 #define GET_PWM_NORMALIZED(val) (MOTOR_MIN_PWM) + ((val) * ((MOTOR_MAX_PWM) - (MOTOR_MIN_PWM)))
 
-#define MACRO(num, str) {\
-			printf("%d", num);\
-			printf(" is");\
-			printf(" %s number", str);\
-			printf("\n");\
-		   }
+/**
+ * PID controlled = 0
+ * manual, setpoint is PWM = 1
+ */
+typedef enum {
+    CONTROL_MODE_PID = 0,
+    CONTROL_MODE_MANUAL,
+    CONTROL_MODE_MAX
+} ControlMode;
 
+typedef struct {
+    uint16_t setpoint;
+    ControlMode mode;
+} SetpointData;
 
 #ifdef CYW43_WL_GPIO_LED_PIN
     #define BOARD_LED_SET(on) (cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, on))

@@ -4,6 +4,7 @@
 #include "common.h"
 
 #define ERROR_BLINK_MS 250
+#define INTERFACE_CONFIG_POLL_MS 1000
 
 typedef struct {
     float data;

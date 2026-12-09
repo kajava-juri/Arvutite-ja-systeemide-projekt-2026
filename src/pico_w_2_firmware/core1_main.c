@@ -34,9 +34,12 @@ typedef struct {
 
 static int previous_value = 1;
 static uint32_t rotary_value = 100;
-static bool save_pending = false;
+static bool save_pending_f = false;
+static bool rotary_changed_f = false;
 static absolute_time_t save_deadline;
 static uint32_t pwm_wrap;
+
+static ControlMode mode = CONTROL_MODE_PID;
 
 static const volatile encoder_storage_t *saved_data =
     (const volatile encoder_storage_t *)(XIP_BASE + DATA_FLASH_OFFSET);
@@ -67,7 +70,7 @@ static void flash_program_worker(void *param) {
 bool save_encoder_value(uint32_t value) {
     if (saved_data->magic_header == STORAGE_MAGIC &&
         saved_data->encoder_value == value) {
-        save_pending = false;
+        save_pending_f = false;
         return true;
     }
     encoder_storage_t data_to_save;
@@ -82,23 +85,24 @@ uint32_t load_encoder_value(uint32_t default_value) {
     char buffer[100];
     if (saved_data->magic_header == STORAGE_MAGIC) {
         snprintf(buffer, sizeof(buffer), "Restored encoder value: %" PRIu32 "\n", saved_data->encoder_value);
-        uart_puts(UART_ID, buffer);
+        DEBUG_PUTS(buffer);
         return (uint32_t)saved_data->encoder_value;
     } else {
         snprintf(buffer, sizeof(buffer), "No valid flash data (magic 0x%08" PRIX32"). Using default: %" PRIu32 "\n", saved_data->magic_header, default_value);
-        uart_puts(UART_ID, buffer);
+        DEBUG_PUTS(buffer);
         return default_value;
     }
 }
 
 static void mark_rotary_changed(void) {
-    save_pending = true;
+    save_pending_f = true;
+    rotary_changed_f = true;
     save_deadline = make_timeout_time_ms(ENCODER_SAVE_DELAY_MS);
 }
 
 static void process_flash_save(void) {
-    if (save_pending && time_reached(save_deadline)) {
-        save_pending = false;
+    if (save_pending_f && time_reached(save_deadline)) {
+        save_pending_f = false;
         save_encoder_value(rotary_value);
     }
 }
@@ -109,11 +113,11 @@ static void rotary_changed(void) {
     if (previous_value != clk) {
         if (clk == 0) {
             if (gpio_get(DT_PIN) == 0) {
-                uart_puts(UART_ID, "Rotary encoder: decrement\n");
+                DEBUG_PUTS("Rotary encoder: decrement\n");
                 if (rotary_value > ENCODER_MIN) rotary_value--;
                 mark_rotary_changed();
             } else {
-                uart_puts(UART_ID, "Rotary encoder: increment\n");
+                DEBUG_PUTS("Rotary encoder: increment\n");
                 if (rotary_value < ENCODER_MAX) rotary_value++;
                 mark_rotary_changed();
             }
@@ -127,11 +131,16 @@ static void rotary_changed(void) {
     }
 }
 
-queue_t sensor_data_q;
-queue_t core1_to_core0_q;
+extern queue_t sensor_data_q;
+extern queue_t rotary_data_q;
+extern queue_t setpoint_data_q;
 
-static void publish_setpoint_to_core0(uint32_t setpoint) {
-    queue_try_add(&core1_to_core0_q, &setpoint);
+static bool publish_setpoint_to_core0(uint32_t setpoint) {
+    return queue_try_add(&rotary_data_q, &setpoint);
+}
+
+static void reset_pid(pid_ctrl_t* pid_ctrl) {
+    pid_init(pid_ctrl, 0.2f, 0.4f, 0.05f, 0, 100);
 }
 
 void core1_entry() {
@@ -140,13 +149,14 @@ void core1_entry() {
     // rotary_value = load_encoder_value(0);
 
     SensorData last_sensor_data = {0};
+    SetpointData last_setpoint_data = {0};
 
     // sleep_ms(5000);
     char buffer[100];
     bool fresh = false;
 
     pid_ctrl_t pid = {0};
-    pid_init(&pid, 0.2f, 0.4f, 0.05f, 0, 100); // Initialize PID controller with gains and output limits
+    reset_pid(&pid); // Initialize PID controller with gains and output limits
 
     absolute_time_t next_print = make_timeout_time_ms(100);
     // absolute_time_t next_motor_update = make_timeout_time_ms(100);
@@ -164,24 +174,32 @@ void core1_entry() {
             fresh = queue_try_remove(&sensor_data_q, &last_sensor_data);
             if(fresh) {
                 snprintf(buffer, sizeof(buffer), "Core 1: Received sensor data: %.2f at %u ms\n", last_sensor_data.data, last_sensor_data.updated_ms);
-                uart_puts(UART_ID, buffer);
+                DEBUG_PUTS(buffer);
+            }
+            fresh = queue_try_remove(&setpoint_data_q, &last_setpoint_data);
+            if(fresh && mode != last_setpoint_data.mode) {
+                mode = last_setpoint_data.mode;
+                // if mode switched to PID (from another mode) reset PID to clean old accumulated values
+                if (mode == CONTROL_MODE_PID) reset_pid(&pid);
             }
 
-            publish_setpoint_to_core0(rotary_value);
-            
-            if (last_sensor_data.updated_ms > 0) {
+            if(rotary_changed_f) {
+                if(publish_setpoint_to_core0(rotary_value)) rotary_changed_f = false;
+            }
+
+            if (last_sensor_data.updated_ms > 0 && mode == CONTROL_MODE_PID) {
                 float output = pid_controller((float)rotary_value, last_sensor_data.data, &pid, 0.2f);
             }
 
-            uart_puts(UART_ID, "Updating motor speed based on rotary encoder value\n");
-            set_motor_speed(rotary_value);
+            if(mode == CONTROL_MODE_MANUAL) set_motor_speed(rotary_value);
+            else if(mode == CONTROL_MODE_PID) set_motor_speed(pid.output);
 
         }
         
         if (time_reached(next_print)) {
             char buffer[100];
             snprintf(buffer, sizeof(buffer), "Rotary encoder value: %d\n", rotary_value);
-            uart_puts(UART_ID, buffer);
+            DEBUG_PUTS(buffer);
             next_print = make_timeout_time_ms(100);
         }
 
@@ -227,7 +245,7 @@ void motor_init(void) {
     // Start with the motor off
     pwm_set_gpio_level(ENA_PIN, 0);
 
-    uart_puts(UART_ID, "core 1 pins initialized\n");
+    DEBUG_PUTS("core 1 pins initialized\n");
 }
 
 // Set speed (0-100) 

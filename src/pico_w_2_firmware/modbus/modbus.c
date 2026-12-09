@@ -39,7 +39,7 @@ static ModbusStatus parse_read_registers(ModbusContext *ctx, const uint8_t *pdu,
 
     // char debug_msg[128];
     // snprintf(debug_msg, sizeof(debug_msg), "Parsing read registers: byte_count=%u, len=%zu, expected_count=%u\n", byte_count, len, 2 * ctx->expected_count);
-    // uart_puts(UART_ID, debug_msg);
+    // DEBUG_PUTS(debug_msg);
     
     if (byte_count != 2 * ctx->expected_count) return MB_ERROR;
 
@@ -139,6 +139,20 @@ ModbusStatus modbus_read_from_holding_registers(ModbusContext *ctx, uint16_t reg
     return queue_try_add(ctx->request_queue, &req) ? MB_STATUS_OK : MB_BUSY;
 }
 
+ModbusStatus modbus_read_from_input_registers(ModbusContext *ctx, uint16_t register_address, uint16_t register_count, uint8_t slave_address, ModbusCallback callback, void *user_data)
+{
+    ModbusRequest req = {
+        .function_code = MODBUS_FC_READ_INPUT_REGISTERS,
+        .register_address = register_address,
+        .slave_address = slave_address,
+        .read.count = register_count,
+        .callback = callback,
+        .user_data = user_data
+    };
+
+    return queue_try_add(ctx->request_queue, &req) ? MB_STATUS_OK : MB_BUSY;
+}
+
 ModbusStatus modbus_write_single_register(ModbusContext *ctx, uint16_t register_address, uint16_t value, uint8_t slave_address,
     ModbusCallback callback, void *user_data)
 {
@@ -169,15 +183,15 @@ ModbusStatus modbus_task(ModbusContext *ctx)
         if (err == MODBUS_RTU_ERROR_NONE) {
             res.status = parse_reply(ctx, (uint8_t *)ctx->rtu.reply.data, ctx->rtu.reply.data_length, &res);
             if( res.status != MB_STATUS_OK) {
-                uart_puts(UART_ID, "Error parsing reply PDU: ");
-                uart_puts(UART_ID, modbus_status_to_string(res.status));
-                uart_puts(UART_ID, "\n");
+                DEBUG_PUTS("Error parsing reply PDU: ");
+                DEBUG_PUTS(modbus_status_to_string(res.status));
+                DEBUG_PUTS("\n");
             }
         } else if (err >= MB_STATUS_ERROR_START)
         {
-            uart_puts(UART_ID, "Modbus error occurred: ");
-            uart_puts(UART_ID, modbus_status_to_string(map_rtu_error_to_modbus_status(err)));
-            uart_puts(UART_ID, "\n");
+            DEBUG_PUTS("Modbus error occurred: ");
+            DEBUG_PUTS(modbus_status_to_string(map_rtu_error_to_modbus_status(err)));
+            DEBUG_PUTS("\n");
         }
         
     

@@ -49,7 +49,7 @@ void rotary_main(void) {
         if (time_reached(next_print)) {
             char buffer[100];
             snprintf(buffer, sizeof(buffer), "Rotary encoder value: %d\n", value);
-            uart_puts(UART_ID, buffer);
+            DEBUG_PUTS(buffer);
             next_print = make_timeout_time_ms(100);
         }
 
