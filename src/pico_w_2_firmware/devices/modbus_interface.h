@@ -7,6 +7,10 @@
 #define INTERFACE_REG_PRESSURE 0
 #define INTERFACE_REG_SETPOINT 1
 
+#define INTERFACE_CONFIG_OFFSET 20
+#define INTEFACE_CONFIG_REG_SETPOINT 0
+#define INTEFACE_CONFIG_REG_MODE 1
+
 typedef struct {
     uint16_t reg_address;
     uint16_t reg_value;

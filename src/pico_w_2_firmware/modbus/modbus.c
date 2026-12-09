@@ -125,29 +125,6 @@ static ModbusStatus start_request(ModbusContext *ctx, ModbusRequest *req)
 ModbusStatus modbus_read_from_holding_registers(ModbusContext *ctx, uint16_t register_address, uint16_t register_count, uint8_t slave_address,
     ModbusCallback callback, void *user_data)
 {
-    // TODO: remove commented code after verifying that the queue implementation works correctly
-    // // only able to send in IDLE state
-    // if (ctx->rtu.state != MODBUS_RTU_IDLE) {
-    //     return MB_BUSY;
-    // }
-    
-    // char data[4];
-    // data[0] = (register_address >> 8) & 0xFF;
-    // data[1] = register_address & 0xFF;
-    // data[2] = (register_count >> 8) & 0xFF;
-    // data[3] = register_count & 0xFF;
-    // ctx->expected_count = register_count;
-    // modbus_rtu_set_slave_address(&ctx->rtu, slave_address);
-    // modbus_rtu_build_request(&ctx->rtu, MODBUS_FC_READ_HOLDING_REGISTERS, data, 4);
-    // if(modbus_rtu_send_request(&ctx->rtu) < 0) {
-    //     // this function forwards the return of the transport.write
-    //     return MB_TRANSPORT_ERROR;
-    // }
-    
-    // ctx->callback = callback;
-    // ctx->user_data = user_data;
-
-    // return MB_STATUS_OK;
 
     ModbusRequest req = {
         .function_code = MODBUS_FC_READ_HOLDING_REGISTERS,
@@ -165,29 +142,6 @@ ModbusStatus modbus_read_from_holding_registers(ModbusContext *ctx, uint16_t reg
 ModbusStatus modbus_write_single_register(ModbusContext *ctx, uint16_t register_address, uint16_t value, uint8_t slave_address,
     ModbusCallback callback, void *user_data)
 {
-    // TODO: remove commented code after verifying that the queue implementation works correctly
-    // // only able to send in IDLE state
-    // if (ctx->rtu.state != MODBUS_RTU_IDLE) {
-    //     return MB_BUSY;
-    // }
-
-    // char data[4];
-    // data[0] = (register_address >> 8) & 0xFF;
-    // data[1] = register_address & 0xFF;
-    // data[2] = (value >> 8) & 0xFF;
-    // data[3] = value & 0xFF;
-    // ctx->expected_count = 1; // expecting one register in the reply
-    // modbus_rtu_set_slave_address(&ctx->rtu, slave_address);
-    // modbus_rtu_build_request(&ctx->rtu, MODBUS_FC_WRITE_SINGLE_REGISTER, data, 4);
-    // if(modbus_rtu_send_request(&ctx->rtu) < 0) {
-    //     // this function forwards the return of the transport.write
-    //     return MB_TRANSPORT_ERROR;
-    // }
-
-    // ctx->callback = callback;
-    // ctx->user_data = user_data;
-
-    // return MB_STATUS_OK;
 
     ModbusRequest req = {
         .function_code = MODBUS_FC_WRITE_SINGLE_REGISTER,
