@@ -253,7 +253,7 @@ int modbus_rtu_set_slave_address(ModbusRtuContext *ctx, uint8_t slave_address)
     return 0;
 }
 
-int modbus_rtu_build_request(ModbusRtuContext *ctx, uint8_t function_code, const char *data, int data_length)
+int modbus_rtu_build_request(ModbusRtuContext *ctx, uint8_t function_code, const uint8_t *data, int data_length)
 {
     ctx->request.function_code = function_code;
     if (data_length > 252) {

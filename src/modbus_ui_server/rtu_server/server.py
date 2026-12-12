@@ -20,8 +20,13 @@ from modbus_tk import modbus_rtu
 from modbus_tk.hooks import install_hook
 from modbus_tk.modbus import ModbusBlock
 import serial
-from .registers import REGISTER_MAP
+from .registers import (
+    CONFIG_BLOCK, CONFIG_NUM_REGS, CONFIG_REGISTER_MAP, CONFIG_START_ADDR,
+    CONTROL_MODES, DATA_BLOCK, DATA_NUM_REGS, DATA_START_ADDR, REGISTER_MAP,
+    Register,
+)
 import struct
+import threading
 
 @dataclass
 class RegisterUpdate:
@@ -35,7 +40,9 @@ def to_int16(raw: int) -> int:
     return raw - 0x10000 if raw & 0x8000 else raw
 
 class ModbusRtuUIServer:
-    def __init__(self, port, slave_id, block, start_addr, num_regs, baudrate=9600, parity=serial.PARITY_NONE, stopbits=2):
+    def __init__(self, port, slave_id, block=DATA_BLOCK, start_addr=DATA_START_ADDR, num_regs=DATA_NUM_REGS,
+                 baudrate=9600, parity=serial.PARITY_NONE, stopbits=2,
+                 initial_config: dict[str, int | float] | None = None):
         self.port = port
         self.baudrate = baudrate
         self.parity = parity
@@ -44,7 +51,13 @@ class ModbusRtuUIServer:
         self.block = block
         self.start_addr = start_addr
         self.num_regs = num_regs
-        self._name_by_offset = {reg.offset_addr: name for name, reg in REGISTER_MAP.items()}
+        self._initial_config = dict(initial_config or {})
+
+        self._slave = None
+        # id(ModbusBlock) -> (register map, {offset: name}), filled in start()
+        self._maps_by_block: dict[int, tuple[dict[str, Register], dict[int, str]]] = {}
+        self._stop_lock = threading.Lock()
+        self._stopped = False
 
         self._callbacks = []
 
@@ -88,67 +101,95 @@ class ModbusRtuUIServer:
         )
 
     def handle_set_item(self, fct: tuple[ModbusBlock, any, any]) -> None:
-        (block, slice, value) = fct
-        """Hook to handle after receiving a response from the Modbus master."""
-        # self.logger.info(f"Received slice: {slice}, value: {value}")
-        # self.logger.info(f"Block: {block.starting_address}, Size: {block.size}")
+        """Hook called on every block write: by the client (FC06/FC16) or locally via set_config()."""
+        (block, item, value) = fct
+        maps = self._maps_by_block.get(id(block))
+        if maps is None:
+            return
+        reg_map, name_by_offset = maps
 
-        register_name = self._name_by_offset.get(slice)
-        if register_name is not None:
-            reg_info = REGISTER_MAP[register_name]
-            if (reg_info.signed):
-                value = to_int16(value)
-            scaled_value = value * reg_info.scale
-            update = RegisterUpdate(name=register_name, value=scaled_value, unit=reg_info.unit)
-            self._notify_callbacks([update])
+        # set_values() / FC16 write a slice, FC06 writes a single index
+        if isinstance(item, slice):
+            pairs = zip(range(*item.indices(block.size)), value)
+        else:
+            pairs = [(item, value)]
+
+        updates = []
+        for offset, raw in pairs:
+            name = name_by_offset.get(offset)
+            if name is not None:
+                reg_info = reg_map[name]
+                updates.append(RegisterUpdate(name=name, value=self._decode_value(raw, reg_info), unit=reg_info.unit))
+        if updates:
+            self._notify_callbacks(updates)
 
     def get_registers(self, start_addr: int, num_regs: int) -> dict[str, tuple[int | float | None, str]]:
         """Get the current values of the registers in the specified range."""
-        raw_values = self.server.get_slave(self.slave_id).get_values(self.block, start_addr, num_regs)
+        raw_values = self._slave.get_values(self.block, start_addr, num_regs)
         return self.decode(raw_values)
+
+    def get_config(self) -> dict[str, tuple[int | float | None, str]]:
+        """Get the current values of the config (input) registers."""
+        raw_values = self._slave.get_values(CONFIG_BLOCK, CONFIG_START_ADDR, CONFIG_NUM_REGS)
+        return self.decode(raw_values, CONFIG_REGISTER_MAP)
+
+    def set_config(self, name: str, value: int | float) -> None:
+        """Set a config register. The client can only read these (FC04)."""
+        reg_info = CONFIG_REGISTER_MAP[name]
+        raw = int(round(value / reg_info.scale))
+        low, high = (-0x8000, 0x7FFF) if reg_info.signed else (0, 0xFFFF)
+        if not low <= raw <= high:
+            raise ValueError(f"{name}={value} does not fit in a {'signed' if reg_info.signed else 'unsigned'} 16-bit register")
+        if name == "mode" and raw not in CONTROL_MODES:
+            raise ValueError(f"Invalid mode {raw}, expected one of {sorted(CONTROL_MODES)}")
+        self._slave.set_values(CONFIG_BLOCK, CONFIG_START_ADDR + reg_info.offset_addr, raw & 0xFFFF)
 
     def start(self):
         try:
             self.logger.info("running...")
 
-            self.server.start()
-
             slave = self.server.add_slave(self.slave_id)
             slave.add_block(self.block, cst.HOLDING_REGISTERS, self.start_addr, self.num_regs)
+            slave.add_block(CONFIG_BLOCK, cst.ANALOG_INPUTS, CONFIG_START_ADDR, CONFIG_NUM_REGS)
+            self._slave = slave
 
-            # while True:
-            #     raw = slave.get_values(self.block, self.start_addr, self.num_regs)
-            #     # sys.stdout.write('done: values read: %s\r\n' % (str(raw)))
-            #     decoded = self.decode(raw)
-            #     sys.stdout.write('done: values read: %s\r\n' % (str(decoded)))
-            #     time.sleep(1)
+            for block_name, reg_map in ((self.block, REGISTER_MAP), (CONFIG_BLOCK, CONFIG_REGISTER_MAP)):
+                block = slave._get_block(block_name)  # modbus_tk has no public lookup for the block object
+                name_by_offset = {reg.offset_addr: name for name, reg in reg_map.items()}
+                self._maps_by_block[id(block)] = (reg_map, name_by_offset)
+
+            for name, value in self._initial_config.items():
+                self.set_config(name, value)
+
+            # Start serving only once the blocks exist, so early requests aren't rejected
+            self.server.start()
 
         except Exception as e:
             self.logger.error(e)
 
     def stop(self):
+        """Stop the server. Safe to call more than once (signal handler + atexit/aboutToQuit)."""
+        with self._stop_lock:
+            if self._stopped:
+                return
+            self._stopped = True
+        self.logger.info("stopping...")
         self.server.stop()
 
-    def decode(self, raw_values):
-        """Decode raw values from the Modbus server into a dictionary of register names and their corresponding values."""
+    @staticmethod
+    def _decode_value(raw_value: int, register: Register) -> int | float:
+        if register.signed:
+            raw_value = to_int16(raw_value)
+        return raw_value * register.scale
+
+    def decode(self, raw_values, reg_map: dict[str, Register] = REGISTER_MAP):
+        """Decode raw values from a block into a dictionary of register names and their corresponding values."""
         decoded_values = {}
-        for name, register in REGISTER_MAP.items():
-            offset = register.offset_addr
-            scale = register.scale
-            signed = register.signed
-            unit = register.unit
-
-            if offset < len(raw_values):
-                raw_value = raw_values[offset]
-                if signed:
-                    # Convert to signed integer if necessary
-                    if raw_value >= 32768:
-                        raw_value -= 65536
-                decoded_value = raw_value * scale
-                decoded_values[name] = (decoded_value, unit)
+        for name, register in reg_map.items():
+            if register.offset_addr < len(raw_values):
+                decoded_values[name] = (self._decode_value(raw_values[register.offset_addr], register), register.unit)
             else:
-                decoded_values[name] = (None, unit)  # Handle out-of-bounds access
-
+                decoded_values[name] = (None, register.unit)  # Handle out-of-bounds access
         return decoded_values
 
     def _notify_callbacks(self, updates: list[RegisterUpdate]):

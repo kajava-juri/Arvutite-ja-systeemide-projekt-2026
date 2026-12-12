@@ -84,6 +84,7 @@ static ModbusStatus parse_reply(ModbusContext *ctx, uint8_t *pdu, size_t len, Mo
         case MODBUS_FC_READ_HOLDING_REGISTERS:
         case MODBUS_FC_READ_INPUT_REGISTERS:
             return parse_read_registers(ctx, pdu, len, res);
+        case MODBUS_FC_WRITE_MULTIPLE_REGISTERS:
         case MODBUS_FC_WRITE_SINGLE_REGISTER:
             return parse_write_single_register(ctx, pdu, len, res);
         default:
@@ -93,24 +94,37 @@ static ModbusStatus parse_reply(ModbusContext *ctx, uint8_t *pdu, size_t len, Mo
 
 static ModbusStatus start_request(ModbusContext *ctx, ModbusRequest *req)
 {
-    char data[4];
-    data[0] = (req->register_address >> 8) & 0xFF;
-    data[1] = req->register_address & 0xFF;
+    uint8_t data[253];
+    uint8_t *data_ptr = &data[0];
+    *(data_ptr++) = (req->register_address >> 8) & 0xFF;
+    *(data_ptr++) = req->register_address & 0xFF;
     if(req->function_code == MODBUS_FC_READ_HOLDING_REGISTERS
     || req->function_code == MODBUS_FC_READ_INPUT_REGISTERS) {
-        data[2] = (req->read.count >> 8) & 0xFF;
-        data[3] = req->read.count & 0xFF;
+        *(data_ptr++) = (req->read.count >> 8) & 0xFF;
+        *(data_ptr++) = req->read.count & 0xFF;
         ctx->expected_count = req->read.count;
     } else if(req->function_code == MODBUS_FC_WRITE_SINGLE_REGISTER) {
-        data[2] = (req->write_single.value >> 8) & 0xFF;
-        data[3] = req->write_single.value & 0xFF;
+        *(data_ptr++) = (req->write_single.value >> 8) & 0xFF;
+        *(data_ptr++) = req->write_single.value & 0xFF;
         ctx->expected_count = 1; // expecting one register in the reply
+    } else if(req->function_code == MODBUS_FC_WRITE_MULTIPLE_REGISTERS) {
+        // quantity of registers [2 bytes]
+        *(data_ptr++) = (req->write_multiple.count >> 8) & 0xFF;
+        *(data_ptr++) = req->write_multiple.count & 0xFF;
+        // byte count [1 byte]
+        *(data_ptr++) = req->write_multiple.count * 2;
+        // register value [N x 2 bytes]
+        for (size_t i = 0; i < req->write_multiple.count; i++)
+        {
+            *(data_ptr++) = ((req->write_multiple.values[i]) >> 8) & 0xFF;
+            *(data_ptr++) = req->write_multiple.values[i] & 0xFF;
+        }
     } else {
         return MB_UNSUPPORTED_FUNCTION;
     }
 
     modbus_rtu_set_slave_address(&ctx->rtu, req->slave_address);
-    modbus_rtu_build_request(&ctx->rtu, req->function_code, data, 4);
+    modbus_rtu_build_request(&ctx->rtu, req->function_code, data, data_ptr - &data[0]);
     if(modbus_rtu_send_request(&ctx->rtu) < 0) {
         // this function forwards the return of the transport.write
         return MB_TRANSPORT_ERROR;
@@ -167,6 +181,20 @@ ModbusStatus modbus_write_single_register(ModbusContext *ctx, uint16_t register_
     };
 
     // TODO: add new status for MB_QUEUE and handle it on the caller side
+    return queue_try_add(ctx->request_queue, &req) ? MB_STATUS_OK : MB_BUSY;
+}
+
+ModbusStatus modbus_write_multiple_registers(ModbusContext *ctx, uint16_t starting_address, uint16_t num_of_registers, uint16_t *value, ModbusCallback callback, void *user_data)
+{
+    ModbusRequest req = {
+        .function_code = MODBUS_FC_WRITE_MULTIPLE_REGISTERS,
+        .register_address = starting_address,
+        .write_multiple.count = num_of_registers,
+        .write_multiple.values = value,
+        .user_data = user_data,
+        .callback = callback
+    };
+
     return queue_try_add(ctx->request_queue, &req) ? MB_STATUS_OK : MB_BUSY;
 }
 

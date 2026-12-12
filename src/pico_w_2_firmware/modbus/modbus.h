@@ -49,7 +49,9 @@ ModbusStatus modbus_read_from_holding_registers(ModbusContext *context, uint16_t
     ModbusCallback callback, void *user_data);
 ModbusStatus modbus_read_from_input_registers(ModbusContext *context, uint16_t register_address, uint16_t register_count, uint8_t slave_address, 
     ModbusCallback callback, void *user_data);
-ModbusStatus modbus_write_single_register(ModbusContext *ctx, uint16_t register_address, uint16_t value, uint8_t slave_address,
+ModbusStatus modbus_write_single_register(ModbusContext *context, uint16_t register_address, uint16_t value, uint8_t slave_address,
+    ModbusCallback callback, void *user_data);
+ModbusStatus modbus_write_multiple_registers(ModbusContext *context, uint16_t starting_address, uint16_t num_of_registers, uint16_t *value,
     ModbusCallback callback, void *user_data);
 
 ModbusStatus modbus_task(ModbusContext *context);

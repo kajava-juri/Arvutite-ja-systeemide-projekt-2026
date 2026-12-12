@@ -8,7 +8,7 @@
 #include "pico/util/queue.h"
 #include "devices/qbm68.h"
 #include "devices/modbus_interface.h"
-#include "drivers/rotary_encoder.h"
+#include "pico/flash.h"
 
 static void board_led_init()
 {
@@ -36,6 +36,8 @@ static int rtu_write(void *dev, uint8_t *data, size_t length)
 queue_t sensor_data_q;
 queue_t rotary_data_q;
 queue_t setpoint_data_q;
+static bool save_pending_f;
+static SetpointData rotary_data = {0}; // Pa
 
 static void publish_sensor_data(SensorData *sensor_data)
 {
@@ -53,7 +55,7 @@ int main()
     queue_t qbm68_publish_q;
     queue_t modbus_request_q;
     queue_init(&qbm68_publish_q, sizeof(RequestData), 5);
-    queue_init(&rotary_data_q, sizeof(uint32_t), 1);
+    queue_init(&rotary_data_q, sizeof(SetpointData), 1);
     queue_init(&setpoint_data_q, sizeof(SetpointData), 1);
     queue_init(&sensor_data_q, sizeof(SensorData), 1);
     queue_init(&modbus_request_q, sizeof(ModbusRequest), 5);
@@ -65,7 +67,6 @@ int main()
     Max485State max485_state = {0};
 
     init_gpio_pins();
-
 
     max485_init(&max485_state, UART_ID_MAX485, RE_DE_PIN);
     max485_set_transmit_mode(&max485_state, RECEIVE);
@@ -92,6 +93,7 @@ int main()
     bool led_on = true;
     absolute_time_t next_toggle = make_timeout_time_ms(ERROR_BLINK_MS);
     absolute_time_t next_interface_config_poll = make_timeout_time_ms(INTERFACE_CONFIG_POLL_MS);
+    // absolute_time_t next_setpoint_data
 
     InterfaceSlave interface_slave = {
         .mb = &mb,
@@ -115,10 +117,10 @@ int main()
         .interface_slave = &interface_slave
     };
 
-    uint32_t setpoint = 0; // Pa
     bool fresh = false;
     char buffer[100];
 
+    flash_safe_execute_core_init();
     multicore_launch_core1(core1_entry);
 
     uint32_t last_pressure_update_ms = 0;
@@ -161,11 +163,12 @@ int main()
         }
 
         // setpoint data from core 1
-        fresh = queue_try_remove(&rotary_data_q, &setpoint);
+        fresh = queue_try_remove(&rotary_data_q, &rotary_data);
         if(fresh) {
+            save_pending_f = rotary_data.save_pending_f;
             RequestData data = {
                 .reg_address = INTERFACE_REG_SETPOINT,
-                .reg_value   = setpoint
+                .reg_value   = rotary_data.setpoint
             };
             // snprintf(buffer, sizeof(buffer), "Publishing setpoint to interface slave: %u\n", setpoint);
             // DEBUG_PUTS(buffer);
