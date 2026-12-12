@@ -39,7 +39,7 @@ static ModbusStatus parse_read_registers(ModbusContext *ctx, const uint8_t *pdu,
 
     // char debug_msg[128];
     // snprintf(debug_msg, sizeof(debug_msg), "Parsing read registers: byte_count=%u, len=%zu, expected_count=%u\n", byte_count, len, 2 * ctx->expected_count);
-    // uart_puts(UART_ID, debug_msg);
+    // DEBUG_PUTS(debug_msg);
     
     if (byte_count != 2 * ctx->expected_count) return MB_ERROR;
 
@@ -84,6 +84,7 @@ static ModbusStatus parse_reply(ModbusContext *ctx, uint8_t *pdu, size_t len, Mo
         case MODBUS_FC_READ_HOLDING_REGISTERS:
         case MODBUS_FC_READ_INPUT_REGISTERS:
             return parse_read_registers(ctx, pdu, len, res);
+        case MODBUS_FC_WRITE_MULTIPLE_REGISTERS:
         case MODBUS_FC_WRITE_SINGLE_REGISTER:
             return parse_write_single_register(ctx, pdu, len, res);
         default:
@@ -93,24 +94,37 @@ static ModbusStatus parse_reply(ModbusContext *ctx, uint8_t *pdu, size_t len, Mo
 
 static ModbusStatus start_request(ModbusContext *ctx, ModbusRequest *req)
 {
-    char data[4];
-    data[0] = (req->register_address >> 8) & 0xFF;
-    data[1] = req->register_address & 0xFF;
+    uint8_t data[253];
+    uint8_t *data_ptr = &data[0];
+    *(data_ptr++) = (req->register_address >> 8) & 0xFF;
+    *(data_ptr++) = req->register_address & 0xFF;
     if(req->function_code == MODBUS_FC_READ_HOLDING_REGISTERS
     || req->function_code == MODBUS_FC_READ_INPUT_REGISTERS) {
-        data[2] = (req->read.count >> 8) & 0xFF;
-        data[3] = req->read.count & 0xFF;
+        *(data_ptr++) = (req->read.count >> 8) & 0xFF;
+        *(data_ptr++) = req->read.count & 0xFF;
         ctx->expected_count = req->read.count;
     } else if(req->function_code == MODBUS_FC_WRITE_SINGLE_REGISTER) {
-        data[2] = (req->write_single.value >> 8) & 0xFF;
-        data[3] = req->write_single.value & 0xFF;
+        *(data_ptr++) = (req->write_single.value >> 8) & 0xFF;
+        *(data_ptr++) = req->write_single.value & 0xFF;
         ctx->expected_count = 1; // expecting one register in the reply
+    } else if(req->function_code == MODBUS_FC_WRITE_MULTIPLE_REGISTERS) {
+        // quantity of registers [2 bytes]
+        *(data_ptr++) = (req->write_multiple.count >> 8) & 0xFF;
+        *(data_ptr++) = req->write_multiple.count & 0xFF;
+        // byte count [1 byte]
+        *(data_ptr++) = req->write_multiple.count * 2;
+        // register value [N x 2 bytes]
+        for (size_t i = 0; i < req->write_multiple.count; i++)
+        {
+            *(data_ptr++) = ((req->write_multiple.values[i]) >> 8) & 0xFF;
+            *(data_ptr++) = req->write_multiple.values[i] & 0xFF;
+        }
     } else {
         return MB_UNSUPPORTED_FUNCTION;
     }
 
     modbus_rtu_set_slave_address(&ctx->rtu, req->slave_address);
-    modbus_rtu_build_request(&ctx->rtu, req->function_code, data, 4);
+    modbus_rtu_build_request(&ctx->rtu, req->function_code, data, data_ptr - &data[0]);
     if(modbus_rtu_send_request(&ctx->rtu) < 0) {
         // this function forwards the return of the transport.write
         return MB_TRANSPORT_ERROR;
@@ -139,6 +153,20 @@ ModbusStatus modbus_read_from_holding_registers(ModbusContext *ctx, uint16_t reg
     return queue_try_add(ctx->request_queue, &req) ? MB_STATUS_OK : MB_BUSY;
 }
 
+ModbusStatus modbus_read_from_input_registers(ModbusContext *ctx, uint16_t register_address, uint16_t register_count, uint8_t slave_address, ModbusCallback callback, void *user_data)
+{
+    ModbusRequest req = {
+        .function_code = MODBUS_FC_READ_INPUT_REGISTERS,
+        .register_address = register_address,
+        .slave_address = slave_address,
+        .read.count = register_count,
+        .callback = callback,
+        .user_data = user_data
+    };
+
+    return queue_try_add(ctx->request_queue, &req) ? MB_STATUS_OK : MB_BUSY;
+}
+
 ModbusStatus modbus_write_single_register(ModbusContext *ctx, uint16_t register_address, uint16_t value, uint8_t slave_address,
     ModbusCallback callback, void *user_data)
 {
@@ -156,6 +184,22 @@ ModbusStatus modbus_write_single_register(ModbusContext *ctx, uint16_t register_
     return queue_try_add(ctx->request_queue, &req) ? MB_STATUS_OK : MB_BUSY;
 }
 
+ModbusStatus modbus_write_multiple_registers(ModbusContext *ctx, uint16_t starting_address, uint16_t num_of_registers, uint8_t slave_address, uint16_t *value, ModbusCallback callback, void *user_data)
+{
+    if(num_of_registers > 5) return MB_TOO_BIG_REG_COUNT;
+    ModbusRequest req = {
+        .slave_address = slave_address,
+        .function_code = MODBUS_FC_WRITE_MULTIPLE_REGISTERS,
+        .register_address = starting_address,
+        .write_multiple.count = num_of_registers,
+        .user_data = user_data,
+        .callback = callback
+    };
+    memcpy(req.write_multiple.values, value, num_of_registers*2);
+
+    return queue_try_add(ctx->request_queue, &req) ? MB_STATUS_OK : MB_BUSY;
+}
+
 ModbusStatus modbus_task(ModbusContext *ctx)
 {
     ModbusRtuError error = modbus_rtu_state_machine(&ctx->rtu);
@@ -169,15 +213,15 @@ ModbusStatus modbus_task(ModbusContext *ctx)
         if (err == MODBUS_RTU_ERROR_NONE) {
             res.status = parse_reply(ctx, (uint8_t *)ctx->rtu.reply.data, ctx->rtu.reply.data_length, &res);
             if( res.status != MB_STATUS_OK) {
-                uart_puts(UART_ID, "Error parsing reply PDU: ");
-                uart_puts(UART_ID, modbus_status_to_string(res.status));
-                uart_puts(UART_ID, "\n");
+                DEBUG_PUTS("Error parsing reply PDU: ");
+                DEBUG_PUTS(modbus_status_to_string(res.status));
+                DEBUG_PUTS("\n");
             }
         } else if (err >= MB_STATUS_ERROR_START)
         {
-            uart_puts(UART_ID, "Modbus error occurred: ");
-            uart_puts(UART_ID, modbus_status_to_string(map_rtu_error_to_modbus_status(err)));
-            uart_puts(UART_ID, "\n");
+            DEBUG_PUTS("Modbus error occurred: ");
+            DEBUG_PUTS(modbus_status_to_string(map_rtu_error_to_modbus_status(err)));
+            DEBUG_PUTS("\n");
         }
         
     

@@ -75,6 +75,7 @@ The quotes stop shells like zsh from interpreting the square brackets.
 ```bash
 python -m rtu_server --help
 usage: python -m rtu_server [-h] [-p PORT] [-b BAUDRATE] [--parity {none,even,odd}] [--stopbits {1,2}] [--slave-id SLAVE_ID]
+                            [--mode {pid,manual}] [--config-setpoint CONFIG_SETPOINT]
 
 options:
   -h, --help            show this help message and exit
@@ -85,6 +86,9 @@ options:
                         Parity (default: none)
   --stopbits {1,2}      Stop bits (default: 2)
   --slave-id SLAVE_ID   Slave ID (default: 10)
+  --mode {pid,manual}   Initial control mode (default: pid)
+  --config-setpoint CONFIG_SETPOINT
+                        Initial config setpoint: Pa in PID mode, % in manual (default: 0)
 ```
 
 #### Opening virtual port for testing
@@ -133,7 +137,20 @@ To start completely fresh, delete the `.venv` folder and repeat from step 2.
 python -m rtu_server [options]
 ```
 
-<!-- Document the main options / example commands here. -->
+GUI: `python -m rtu_server.gui [options]` (same options, plus `--log-dir`, `--log-file`, `--no-log`).
+Both stop cleanly on Ctrl+C / SIGINT and SIGTERM; in the GUI window, Esc and Ctrl+C also quit.
+
+### Register map
+
+| Address | Type | Name | Written by | Meaning |
+|---|---|---|---|---|
+| 0 | holding | `pressure` | client (FC06) | measured pressure, Pa (signed) |
+| 1 | holding | `setpoint` | client (FC06) | setpoint from the rotary encoder, Pa (signed) |
+| 2 | holding | `pwm` | client | motor PWM, % |
+| 20 | input | `config_setpoint` | GUI / `--config-setpoint` | target: Pa in PID mode, PWM % in manual mode |
+| 21 | input | `mode` | GUI / `--mode` | 0 = PID, 1 = manual |
+
+Addresses 20–21 match `INTERFACE_CONFIG_OFFSET` / `INTERFACE_CONFIG_REG_*` in the firmware's `devices/modbus_interface.h`. The client reads them with FC04, and writes to them are rejected.
 
 ---
 

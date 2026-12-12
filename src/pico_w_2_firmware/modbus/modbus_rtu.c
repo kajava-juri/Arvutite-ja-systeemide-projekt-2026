@@ -138,7 +138,7 @@ void modbus_rtu_init(ModbusRtuContext *ctx)
 
 void modbus_rtu_action_entry_idle(ModbusRtuContext *ctx)
 {
-    // uart_puts(UART_ID, "Modbus RTU Idle state\n");
+    // DEBUG_PUTS("Modbus RTU Idle state\n");
 }
 
 void modbus_rtu_action_idle(ModbusRtuContext *ctx)
@@ -155,14 +155,14 @@ void modbus_rtu_action_idle(ModbusRtuContext *ctx)
 
 void modbus_rtu_action_entry_waiting_for_reply(ModbusRtuContext *ctx)
 {
-    // uart_puts(UART_ID, "Waiting for reply state\n");
+    // DEBUG_PUTS("Waiting for reply state\n");
 }
 
 void modbus_rtu_action_waiting_for_reply(ModbusRtuContext *ctx)
 {
     uint32_t current_time = to_ms_since_boot(get_absolute_time());
     if (current_time - ctx->last_request_time > MODBUS_RTU_REPLY_TIMEOUT_MS) {
-        // uart_puts(UART_ID, "Timeout waiting for reply\n");
+        // DEBUG_PUTS("Timeout waiting for reply\n");
         ctx->pending_error = MODBUS_RTU_ERROR_TIMEOUT;
         set_state(ctx, MODBUS_RTU_PROCESSING_ERROR);
         return;
@@ -180,7 +180,7 @@ void modbus_rtu_action_waiting_for_reply(ModbusRtuContext *ctx)
         return; // timeout with no data received, stay in waiting for reply state
     }
     if (res < 0) {
-        uart_puts(UART_ID, "Timeout or error receiving function code\n");
+        DEBUG_PUTS("Timeout or error receiving function code\n");
         ctx->pending_error = MODBUS_RTU_TRANSPORT_ERROR;
         set_state(ctx, MODBUS_RTU_PROCESSING_ERROR);
         return;
@@ -188,7 +188,7 @@ void modbus_rtu_action_waiting_for_reply(ModbusRtuContext *ctx)
 
     ctx->reply.data_length = res;
     if (ctx->reply.data_length < 2) {
-        uart_puts(UART_ID, "Received data length is too short\n");
+        DEBUG_PUTS("Received data length is too short\n");
         ctx->pending_error = MODBUS_RTU_ERROR_INVALID_DATA_LENGTH;
         set_state(ctx, MODBUS_RTU_PROCESSING_ERROR);
         return;
@@ -199,7 +199,7 @@ void modbus_rtu_action_waiting_for_reply(ModbusRtuContext *ctx)
 
 void modbus_rtu_action_entry_processing_reply(ModbusRtuContext *ctx)
 {
-    // uart_puts(UART_ID, "Processing reply state\n");
+    // DEBUG_PUTS("Processing reply state\n");
 }
 
 void modbus_rtu_action_processing_reply(ModbusRtuContext *ctx)
@@ -212,7 +212,7 @@ void modbus_rtu_action_processing_reply(ModbusRtuContext *ctx)
     uint16_t computed_crc = compute_crc_fast((uint8_t *)&ctx->reply.data, data_length - 2);
 
     if (received_crc != computed_crc) {
-        uart_puts(UART_ID, "Invalid CRC in reply\n");
+        DEBUG_PUTS("Invalid CRC in reply\n");
         ctx->pending_error = MODBUS_RTU_ERROR_INVALID_CRC;
         set_state(ctx, MODBUS_RTU_PROCESSING_ERROR);
         return;
@@ -231,7 +231,7 @@ void modbus_rtu_action_processing_reply(ModbusRtuContext *ctx)
 
 void modbus_rtu_action_entry_processing_error(ModbusRtuContext *ctx)
 {
-    // uart_puts(UART_ID, "Processing error state\n");
+    // DEBUG_PUTS("Processing error state\n");
 }
 
 void modbus_rtu_action_processing_error(ModbusRtuContext *ctx)
@@ -244,7 +244,7 @@ void modbus_rtu_action_processing_error(ModbusRtuContext *ctx)
 
 void modbus_rtu_action_turnaround_delay(ModbusRtuContext *ctx)
 {
-    // uart_puts(UART_ID, "Waiting for turnaround delay\n");
+    // DEBUG_PUTS("Waiting for turnaround delay\n");
 }
 
 int modbus_rtu_set_slave_address(ModbusRtuContext *ctx, uint8_t slave_address)
@@ -253,11 +253,11 @@ int modbus_rtu_set_slave_address(ModbusRtuContext *ctx, uint8_t slave_address)
     return 0;
 }
 
-int modbus_rtu_build_request(ModbusRtuContext *ctx, uint8_t function_code, const char *data, int data_length)
+int modbus_rtu_build_request(ModbusRtuContext *ctx, uint8_t function_code, const uint8_t *data, int data_length)
 {
     ctx->request.function_code = function_code;
     if (data_length > 252) {
-        uart_puts(UART_ID, "Data length exceeds maximum allowed size\n");
+        DEBUG_PUTS("Data length exceeds maximum allowed size\n");
         return -1; // data length exceeds maximum allowed size
     }
     ctx->request.data_length = data_length;

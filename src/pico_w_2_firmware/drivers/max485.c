@@ -23,25 +23,25 @@ void max485_set_transmit_mode(Max485State *dev, Max485Mode mode)
 int max485_send_data(Max485State *dev, uint8_t *data, size_t length)
 {
     if (!dev->initialized) {
-        uart_puts(UART_ID, "MAX485 not initialized\n");
+        DEBUG_PUTS("MAX485 not initialized\n");
         return -1; // not initialized
     }
 
     max485_set_transmit_mode(dev, TRANSMIT);
 
     if (!data || length == 0) {
-        uart_puts(UART_ID, "Invalid data to send\n");
+        DEBUG_PUTS("Invalid data to send\n");
         return -1; // invalid data
     }
 
     if (uart_is_writable(dev->uart)) {
-        // uart_puts(UART_ID, "Sending data over MAX485\n");
+        // DEBUG_PUTS("Sending data over MAX485\n");
         // uart_puts(dev->uart, "Hello, MAX485!\n");
         uart_write_blocking(dev->uart, data, length);
         // debug write to UART0
-        // uart_puts(UART_ID, "Data sent over MAX485\n");
+        // DEBUG_PUTS("Data sent over MAX485\n");
     } else {
-        uart_puts(UART_ID, "UART not writable\n");
+        DEBUG_PUTS("UART not writable\n");
         return -1; // UART not writable
     }
 
@@ -57,14 +57,14 @@ int max485_send_data(Max485State *dev, uint8_t *data, size_t length)
 int max485_receive_data(Max485State *dev, uint8_t *buffer, int timeout_us, size_t length)
 {
     if (!dev->initialized) {
-        uart_puts(UART_ID, "MAX485 not initialized\n");
+        DEBUG_PUTS("MAX485 not initialized\n");
         return -1; // not initialized
     }
 
     max485_set_transmit_mode(dev, RECEIVE);
 
     if (!buffer || length == 0) {
-        uart_puts(UART_ID, "Invalid buffer to receive data\n");
+        DEBUG_PUTS("Invalid buffer to receive data\n");
         return -1; // invalid buffer
     }
 
@@ -77,7 +77,7 @@ int max485_receive_data(Max485State *dev, uint8_t *buffer, int timeout_us, size_
             if (bytes_received > 0) {
                 break;
             } else {
-                // uart_puts(UART_ID, "Timeout waiting for data\n");
+                // DEBUG_PUTS("Timeout waiting for data\n");
                 return 0; // timeout with no data received
             }
         }

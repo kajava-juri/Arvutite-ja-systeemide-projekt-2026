@@ -8,14 +8,14 @@
 #include "pico/util/queue.h"
 #include "devices/qbm68.h"
 #include "devices/modbus_interface.h"
-#include "drivers/rotary_encoder.h"
+#include "pico/flash.h"
 
 static void board_led_init()
 {
     // Initialise the Wi-Fi chip
     #ifdef CYW43_WL_GPIO_LED_PIN
     if (cyw43_arch_init()) {
-        uart_puts(UART_ID, "Wi-Fi init failed\n");
+        DEBUG_PUTS("Wi-Fi init failed\n");
     }
     #else
     gpio_init(PICO_DEFAULT_LED_PIN);
@@ -33,8 +33,11 @@ static int rtu_write(void *dev, uint8_t *data, size_t length)
     return max485_send_data((Max485State *)dev, data, length);
 }
 
-extern queue_t sensor_data_q;
-extern queue_t core1_to_core0_q;
+queue_t sensor_data_q;
+queue_t rotary_data_q;
+queue_t setpoint_data_q;
+static bool save_pending_f;
+static SetpointData rotary_data = {0}; // Pa
 
 static void publish_sensor_data(SensorData *sensor_data)
 {
@@ -51,10 +54,11 @@ int main()
 
     queue_t qbm68_publish_q;
     queue_t modbus_request_q;
-    queue_init(&qbm68_publish_q, sizeof(PublishData), 1);
-    queue_init(&core1_to_core0_q, sizeof(uint32_t), 1);
+    queue_init(&qbm68_publish_q, sizeof(RequestData), 5);
+    queue_init(&rotary_data_q, sizeof(SetpointData), 1);
+    queue_init(&setpoint_data_q, sizeof(SetpointData), 1);
     queue_init(&sensor_data_q, sizeof(SensorData), 1);
-    queue_init(&modbus_request_q, sizeof(ModbusRequest), 3);
+    queue_init(&modbus_request_q, sizeof(ModbusRequest), 5);
     
     #ifdef CYW43_WL_GPIO_LED_PIN
     BOARD_LED_SET(1);
@@ -63,7 +67,6 @@ int main()
     Max485State max485_state = {0};
 
     init_gpio_pins();
-
 
     max485_init(&max485_state, UART_ID_MAX485, RE_DE_PIN);
     max485_set_transmit_mode(&max485_state, RECEIVE);
@@ -85,18 +88,20 @@ int main()
         .request_queue = &modbus_request_q
     };
 
-    int modbus_res = 0;
     bool error_active = false;
     bool led_on = true;
     absolute_time_t next_toggle = make_timeout_time_ms(ERROR_BLINK_MS);
+    // absolute_time_t next_interface_config_poll = make_timeout_time_ms(INTERFACE_CONFIG_POLL_MS);
+    // absolute_time_t next_interface_publish = make_timeout_time_ms(INTERFACE_PUBLISH_PERIOD_MS);
 
     InterfaceSlave interface_slave = {
         .mb = &mb,
         .slave = 10,
         .pending = false,
-        .last_request_ms = 0,
-        .publish_q = qbm68_publish_q,
-        .queue_size = 1,
+        .last_publish_ms = 0,
+        .last_config_ms = 0,
+        .request_q = qbm68_publish_q,
+        .queue_size = 5,
         .last_status = MB_STATUS_OK
     };
 
@@ -112,10 +117,10 @@ int main()
         .interface_slave = &interface_slave
     };
 
-    uint32_t setpoint = 0; // Pa
     bool fresh = false;
     char buffer[100];
 
+    flash_safe_execute_core_init();
     multicore_launch_core1(core1_entry);
 
     uint32_t last_pressure_update_ms = 0;
@@ -149,17 +154,36 @@ int main()
             next_toggle = make_timeout_time_ms(ERROR_BLINK_MS);
         }
 
+        // if(time_reached(next_interface_config_poll)) {
+        //     RequestData data = {
+        //         .type = 1
+        //     };
+        //     queue_try_add(&interface_slave.request_q, &data);
+        //     next_interface_config_poll = make_timeout_time_ms(INTERFACE_CONFIG_POLL_MS);
+        // }
+
         // setpoint data from core 1
-        fresh = queue_try_remove(&core1_to_core0_q, &setpoint);
+        fresh = queue_try_remove(&rotary_data_q, &rotary_data);
         if(fresh) {
-            PublishData data = {
-                .reg_address = 1,
-                .reg_value   = setpoint
-            };
-            // snprintf(buffer, sizeof(buffer), "Publishing setpoint to interface slave: %u\n", setpoint);
-            // uart_puts(UART_ID, buffer);
-            queue_try_add(&interface_slave.publish_q, &data);
+            save_pending_f = rotary_data.save_pending_f;
+            interface_slave.user_setpoint = rotary_data.setpoint;
+            interface_slave.pwm = rotary_data.pwm;
         }
+
+        // if(time_reached(next_interface_publish)) {
+        //     // RequestData data = {
+        //     //     .reg_address = INTERFACE_REG_SETPOINT,
+        //     //     .reg_value   = rotary_data.setpoint
+        //     // };
+        //     // RequestData data = {
+        //     //     .reg_address = INTERFACE_REG_PRESSURE,
+        //     //     .reg_value   = (uint16_t)dev->pressure_raw
+        //     // };
+            
+        //     // snprintf(buffer, sizeof(buffer), "Publishing setpoint to interface slave: %u\n", setpoint);
+        //     // DEBUG_PUTS(buffer);
+        //     // queue_try_add(&interface_slave.request_q, &data);
+        // }
 
         sleep_ms(MODBUS_RTU_FRAME_START_END_DELAY_MS);
     }
@@ -181,5 +205,5 @@ void init_gpio_pins()
     gpio_set_function(UART_TX_PIN_MAX485, GPIO_FUNC_UART);
     gpio_set_function(UART_RX_PIN_MAX485, GPIO_FUNC_UART);
 
-    uart_puts(UART_ID, "pins initialized\n");
+    DEBUG_PUTS("pins initialized\n");
 }
