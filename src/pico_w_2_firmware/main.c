@@ -88,18 +88,18 @@ int main()
         .request_queue = &modbus_request_q
     };
 
-    int modbus_res = 0;
     bool error_active = false;
     bool led_on = true;
     absolute_time_t next_toggle = make_timeout_time_ms(ERROR_BLINK_MS);
-    absolute_time_t next_interface_config_poll = make_timeout_time_ms(INTERFACE_CONFIG_POLL_MS);
-    // absolute_time_t next_setpoint_data
+    // absolute_time_t next_interface_config_poll = make_timeout_time_ms(INTERFACE_CONFIG_POLL_MS);
+    // absolute_time_t next_interface_publish = make_timeout_time_ms(INTERFACE_PUBLISH_PERIOD_MS);
 
     InterfaceSlave interface_slave = {
         .mb = &mb,
         .slave = 10,
         .pending = false,
-        .last_request_ms = 0,
+        .last_publish_ms = 0,
+        .last_config_ms = 0,
         .request_q = qbm68_publish_q,
         .queue_size = 5,
         .last_status = MB_STATUS_OK
@@ -154,26 +154,36 @@ int main()
             next_toggle = make_timeout_time_ms(ERROR_BLINK_MS);
         }
 
-        if(time_reached(next_interface_config_poll)) {
-            RequestData data = {
-                .type = 1
-            };
-            queue_try_add(&interface_slave.request_q, &data);
-            next_interface_config_poll = make_timeout_time_ms(INTERFACE_CONFIG_POLL_MS);
-        }
+        // if(time_reached(next_interface_config_poll)) {
+        //     RequestData data = {
+        //         .type = 1
+        //     };
+        //     queue_try_add(&interface_slave.request_q, &data);
+        //     next_interface_config_poll = make_timeout_time_ms(INTERFACE_CONFIG_POLL_MS);
+        // }
 
         // setpoint data from core 1
         fresh = queue_try_remove(&rotary_data_q, &rotary_data);
         if(fresh) {
             save_pending_f = rotary_data.save_pending_f;
-            RequestData data = {
-                .reg_address = INTERFACE_REG_SETPOINT,
-                .reg_value   = rotary_data.setpoint
-            };
-            // snprintf(buffer, sizeof(buffer), "Publishing setpoint to interface slave: %u\n", setpoint);
-            // DEBUG_PUTS(buffer);
-            queue_try_add(&interface_slave.request_q, &data);
+            interface_slave.user_setpoint = rotary_data.setpoint;
+            interface_slave.pwm = rotary_data.pwm;
         }
+
+        // if(time_reached(next_interface_publish)) {
+        //     // RequestData data = {
+        //     //     .reg_address = INTERFACE_REG_SETPOINT,
+        //     //     .reg_value   = rotary_data.setpoint
+        //     // };
+        //     // RequestData data = {
+        //     //     .reg_address = INTERFACE_REG_PRESSURE,
+        //     //     .reg_value   = (uint16_t)dev->pressure_raw
+        //     // };
+            
+        //     // snprintf(buffer, sizeof(buffer), "Publishing setpoint to interface slave: %u\n", setpoint);
+        //     // DEBUG_PUTS(buffer);
+        //     // queue_try_add(&interface_slave.request_q, &data);
+        // }
 
         sleep_ms(MODBUS_RTU_FRAME_START_END_DELAY_MS);
     }

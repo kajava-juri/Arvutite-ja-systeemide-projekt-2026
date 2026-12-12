@@ -184,16 +184,18 @@ ModbusStatus modbus_write_single_register(ModbusContext *ctx, uint16_t register_
     return queue_try_add(ctx->request_queue, &req) ? MB_STATUS_OK : MB_BUSY;
 }
 
-ModbusStatus modbus_write_multiple_registers(ModbusContext *ctx, uint16_t starting_address, uint16_t num_of_registers, uint16_t *value, ModbusCallback callback, void *user_data)
+ModbusStatus modbus_write_multiple_registers(ModbusContext *ctx, uint16_t starting_address, uint16_t num_of_registers, uint8_t slave_address, uint16_t *value, ModbusCallback callback, void *user_data)
 {
+    if(num_of_registers > 5) return MB_TOO_BIG_REG_COUNT;
     ModbusRequest req = {
+        .slave_address = slave_address,
         .function_code = MODBUS_FC_WRITE_MULTIPLE_REGISTERS,
         .register_address = starting_address,
         .write_multiple.count = num_of_registers,
-        .write_multiple.values = value,
         .user_data = user_data,
         .callback = callback
     };
+    memcpy(req.write_multiple.values, value, num_of_registers*2);
 
     return queue_try_add(ctx->request_queue, &req) ? MB_STATUS_OK : MB_BUSY;
 }

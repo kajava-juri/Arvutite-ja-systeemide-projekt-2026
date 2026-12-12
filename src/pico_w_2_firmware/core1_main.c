@@ -32,7 +32,7 @@ static const volatile encoder_storage_t *saved_data =
 #define ENCODER_MIN 0
 
 static int previous_value = 1;
-static uint32_t rotary_value = 0;
+static uint16_t rotary_value, pwm = 0;
 static bool save_pending_f = false;
 static bool rotary_changed_f = false;
 static absolute_time_t save_deadline;
@@ -95,7 +95,6 @@ static void flash_program_worker(void *param) {
 
 // Write to flash via SDK safe wrapper
 bool save_encoder_value(uint32_t value) {
-    INFO_PUTS("attempting to save encoder value\n");
     if (saved_data->magic_header == STORAGE_MAGIC &&
         saved_data->encoder_value == value) {
         save_pending_f = false;
@@ -137,10 +136,11 @@ extern queue_t sensor_data_q;
 extern queue_t rotary_data_q;
 extern queue_t setpoint_data_q;
 
-static bool publish_setpoint_to_core0(uint32_t setpoint) {
+static bool publish_setpoint_to_core0(uint16_t setpoint) {
     SetpointData data = {
         .setpoint = setpoint,
         .mode = mode,
+        .pwm = pwm,
         .save_pending_f = save_pending_f,
         .save_deadline = save_deadline
     };
@@ -179,6 +179,7 @@ void core1_entry() {
     snprintf(buffer, sizeof(buffer), "setpoint data loaded: %" PRIu16 "\n", rotary_value);
     INFO_PUTS(buffer);
     
+    publish_setpoint_to_core0(rotary_value);
 
     while (1) {
         
@@ -194,21 +195,24 @@ void core1_entry() {
             fresh = queue_try_remove(&setpoint_data_q, &last_setpoint_data);
             if(fresh && mode != last_setpoint_data.mode) {
                 mode = last_setpoint_data.mode;
+                snprintf(buffer, sizeof(buffer), "mode changed to %d", (int)mode);
+                INFO_PUTS(buffer);
                 // if mode switched to PID (from another mode) reset PID to clean old accumulated values
                 if (mode == CONTROL_MODE_PID) reset_pid(&pid);
-            }
-
-            if(rotary_changed_f) {
-                if(publish_setpoint_to_core0(rotary_value)) rotary_changed_f = false;
             }
 
             if (last_sensor_data.updated_ms > 0 && mode == CONTROL_MODE_PID) {
                 float output = pid_controller((float)rotary_value, last_sensor_data.data, &pid, 0.2f);
             }
 
-            if(mode == CONTROL_MODE_MANUAL) set_motor_speed(rotary_value);
-            else if(mode == CONTROL_MODE_PID) set_motor_speed(pid.output);
+            if(mode == CONTROL_MODE_MANUAL) pwm = rotary_value;
+            else if(mode == CONTROL_MODE_PID) pwm = pid.output;
+            
 
+            if(publish_setpoint_to_core0(rotary_value)) rotary_changed_f = false;
+            
+
+            set_motor_speed(pwm);
         }
         
         if (time_reached(next_print)) {

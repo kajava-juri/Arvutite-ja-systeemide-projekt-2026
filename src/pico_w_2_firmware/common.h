@@ -80,6 +80,7 @@ typedef struct {
     ControlMode mode;
     bool save_pending_f;
     absolute_time_t save_deadline;
+    uint16_t pwm;
 } SetpointData;
 
 #ifdef CYW43_WL_GPIO_LED_PIN

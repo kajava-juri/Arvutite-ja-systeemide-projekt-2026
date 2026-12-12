@@ -9,7 +9,7 @@
 typedef enum {
     MB_STATUS_OK = 0, MB_BUSY, 
     MB_TIMEOUT = MB_STATUS_ERROR_START, MB_ERROR, MB_TRANSPORT_ERROR, MB_RETRIES_EXCEEDED, MB_SLAVE_EXCEPTION,
-    MB_INVALID_FUNCTION_CODE, MB_UNSUPPORTED_FUNCTION
+    MB_INVALID_FUNCTION_CODE, MB_UNSUPPORTED_FUNCTION, MB_TOO_BIG_REG_COUNT
 } ModbusStatus;
 
 typedef struct {
@@ -39,7 +39,7 @@ typedef struct {
     union {
         struct { uint16_t count;} read;
         struct { uint16_t value;} write_single;
-        struct { uint16_t count; uint16_t *values;} write_multiple;
+        struct { uint16_t count; uint16_t values[10];} write_multiple;
     };
     ModbusCallback callback;
     void *user_data;
@@ -51,7 +51,7 @@ ModbusStatus modbus_read_from_input_registers(ModbusContext *context, uint16_t r
     ModbusCallback callback, void *user_data);
 ModbusStatus modbus_write_single_register(ModbusContext *context, uint16_t register_address, uint16_t value, uint8_t slave_address,
     ModbusCallback callback, void *user_data);
-ModbusStatus modbus_write_multiple_registers(ModbusContext *context, uint16_t starting_address, uint16_t num_of_registers, uint16_t *value,
+ModbusStatus modbus_write_multiple_registers(ModbusContext *context, uint16_t starting_address, uint16_t num_of_registers, uint8_t slave_address, uint16_t *value,
     ModbusCallback callback, void *user_data);
 
 ModbusStatus modbus_task(ModbusContext *context);
