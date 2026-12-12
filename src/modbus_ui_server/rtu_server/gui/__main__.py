@@ -153,39 +153,39 @@ class ConfigPanel(QWidget):
         layout.addSpacing(48)
 
         # === config setpoint: big -/+ buttons for touch, spinbox for typing ===
-        sp_title = QLabel(f"{title_of('config_setpoint', CONFIG_REGISTER_MAP['config_setpoint'])}:")
-        set_font_size(sp_title, CONTROL_FONT_PT)
-        layout.addWidget(sp_title)
+        # sp_title = QLabel(f"{title_of('config_setpoint', CONFIG_REGISTER_MAP['config_setpoint'])}:")
+        # set_font_size(sp_title, CONTROL_FONT_PT)
+        # layout.addWidget(sp_title)
 
-        for step in reversed(SETPOINT_STEPS):
-            layout.addWidget(self._step_button(-step))
+        # for step in reversed(SETPOINT_STEPS):
+        #     layout.addWidget(self._step_button(-step))
 
-        self.setpoint_box = QSpinBox()
-        self.setpoint_box.setMinimumHeight(96)
-        self.setpoint_box.setMinimumWidth(260)
-        self.setpoint_box.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.setpoint_box.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
-        # Only commit on Enter / focus loss, so typing "250" doesn't publish 2 and 25 first
-        self.setpoint_box.setKeyboardTracking(False)
-        set_font_size(self.setpoint_box, CONTROL_FONT_PT)
-        self.setpoint_box.valueChanged.connect(self._on_setpoint_changed)
-        layout.addWidget(self.setpoint_box)
+        # self.setpoint_box = QSpinBox()
+        # self.setpoint_box.setMinimumHeight(96)
+        # self.setpoint_box.setMinimumWidth(260)
+        # self.setpoint_box.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        # self.setpoint_box.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
+        # # Only commit on Enter / focus loss, so typing "250" doesn't publish 2 and 25 first
+        # self.setpoint_box.setKeyboardTracking(False)
+        # set_font_size(self.setpoint_box, CONTROL_FONT_PT)
+        # self.setpoint_box.valueChanged.connect(self._on_setpoint_changed)
+        # layout.addWidget(self.setpoint_box)
 
-        for step in SETPOINT_STEPS:
-            layout.addWidget(self._step_button(step))
+        # for step in SETPOINT_STEPS:
+        #     layout.addWidget(self._step_button(step))
 
-        layout.addStretch(1)
+        # layout.addStretch(1)
 
         # Show the values the server starts with (from --mode / --config-setpoint)
         config = rtu_server.get_config()
         self.show_mode(int(config["mode"][0]))
-        self.show_setpoint(int(config["config_setpoint"][0]))
+        # self.show_setpoint(int(config["config_setpoint"][0]))
 
     def _step_button(self, step: int) -> QPushButton:
         button = QPushButton(f"{step:+d}")
         button.setMinimumSize(96, 96)
         set_font_size(button, CONTROL_FONT_PT)
-        button.clicked.connect(lambda: self.setpoint_box.setValue(self.setpoint_box.value() + step))
+        # button.clicked.connect(lambda: self.setpoint_box.setValue(self.setpoint_box.value() + step))
         return button
 
     def _on_mode_clicked(self, mode: int) -> None:
@@ -200,29 +200,29 @@ class ConfigPanel(QWidget):
         if button is not None:
             button.setChecked(True)
         manual = mode == CONTROL_MODE_MANUAL
-        self.setpoint_box.blockSignals(True)
-        self.setpoint_box.setRange(0, SETPOINT_MAX_PWM if manual else SETPOINT_MAX_PA)
-        self.setpoint_box.setSuffix(f" {config_setpoint_unit(mode)}")
-        self.setpoint_box.blockSignals(False)
+        # self.setpoint_box.blockSignals(True)
+        # self.setpoint_box.setRange(0, SETPOINT_MAX_PWM if manual else SETPOINT_MAX_PA)
+        # self.setpoint_box.setSuffix(f" {config_setpoint_unit(mode)}")
+        # self.setpoint_box.blockSignals(False)
         # The range change may have clamped the value; publish the clamped value
         self._sync_setpoint_to_server()
 
     def show_setpoint(self, value: int) -> None:
-        self.setpoint_box.blockSignals(True)
-        self.setpoint_box.setValue(value)
-        self.setpoint_box.blockSignals(False)
+        # self.setpoint_box.blockSignals(True)
+        # self.setpoint_box.setValue(value)
+        # self.setpoint_box.blockSignals(False)
         self._sync_setpoint_to_server()
 
     def _sync_setpoint_to_server(self) -> None:
         current = self.rtu_server.get_config()["config_setpoint"][0]
-        if current != self.setpoint_box.value():
-            self.rtu_server.set_config("config_setpoint", self.setpoint_box.value())
+        # if current != self.setpoint_box.value():
+        #     self.rtu_server.set_config("config_setpoint", self.setpoint_box.value())
 
     def on_register_update(self, update: RegisterUpdate) -> None:
         if update.name == "mode":
             self.show_mode(int(update.value))
-        elif update.name == "config_setpoint" and update.value != self.setpoint_box.value():
-            self.show_setpoint(int(update.value))
+        # elif update.name == "config_setpoint" and update.value != self.setpoint_box.value():
+        #     self.show_setpoint(int(update.value))
 
 
 class MainWindow(QMainWindow):
