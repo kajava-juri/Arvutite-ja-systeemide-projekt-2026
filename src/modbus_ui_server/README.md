@@ -4,6 +4,15 @@ Modbus RTU server/slave that stores a fixed amount of registers and maps them to
 
 ## Installation
 
+```bash
+sudo apt install pipx
+pipx ensurepath
+pipx install https://github.com/kajava-juri/Arvutite-ja-systeemide-projekt-2026.git#subdirectory=src/modbus_ui_server
+```
+
+
+## Installation for development
+
 ### Prerequisites
 
 - Python 3.10 or newer (see `requires-python` in `pyproject.toml`)

@@ -4,7 +4,7 @@ build-backend = "flit_core.buildapi"
 
 [project]
 name = "rtu_server"
-version = "0.0.1"
+version = "0.0.3"
 authors = [
   { name="Jüri Kajava", email="jukaja@taltech.ee" },
 ]

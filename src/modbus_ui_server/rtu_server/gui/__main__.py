@@ -34,6 +34,9 @@ LOG_DIR = 'logs'
 LOG_FIELDS = ('setpoint', 'pressure')
 
 VALUE_FONT_PT = 48
+STATUS_FONT_PT = 24
+STATUS_COLOR_CONNECTED = "#2e7d32"
+STATUS_COLOR_WAITING = "#e65100"
 CONTROL_FONT_PT = 32
 SETPOINT_STEPS = (1, 10)            # -/+ button step sizes
 SETPOINT_MAX_PA = 0xFFFF            # config setpoint is an unsigned 16-bit register
@@ -60,10 +63,21 @@ class Header(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setFixedHeight(128)
 
+        # Serial connection status, updated through show_status()
+        self.status_label = QLabel()
+        set_font_size(self.status_label, STATUS_FONT_PT)
+        header_layout.addWidget(self.status_label)
+        header_layout.addStretch(1)
+
         exit_button = QPushButton("Exit")
         exit_button.clicked.connect(QApplication.quit)
 
         header_layout.addWidget(exit_button)
+
+    def show_status(self, connected: bool, message: str) -> None:
+        color = STATUS_COLOR_CONNECTED if connected else STATUS_COLOR_WAITING
+        self.status_label.setText(f"\u25cf {message}")
+        self.status_label.setStyleSheet(f"color: {color};")
 
 class ContentArea(QWidget):
     def __init__(self, parent=None):
@@ -229,6 +243,7 @@ class MainWindow(QMainWindow):
     # Server callbacks run on the Modbus thread; Qt widgets may only be touched
     # on the GUI thread, so updates are passed through a queued signal.
     register_updated = pyqtSignal(object)
+    status_changed = pyqtSignal(bool, str)
 
     def __init__(self, rtu_server: ModbusRtuUIServer):
         super().__init__()
@@ -246,6 +261,7 @@ class MainWindow(QMainWindow):
         # header bar layout
 
         header_bar = Header(root_widget)
+        self.header_bar = header_bar
         root_layout.addWidget(header_bar)
 
 
@@ -267,6 +283,11 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence("Ctrl+C"), self, member=QApplication.quit)
 
         self.register_updated.connect(self._apply_register_update, Qt.ConnectionType.QueuedConnection)
+        self.status_changed.connect(self.header_bar.show_status, Qt.ConnectionType.QueuedConnection)
+
+    def on_status_change(self, connected: bool, message: str):
+        """Server connection callback, may be called from any thread."""
+        self.status_changed.emit(connected, message)
 
     def on_register_update(self, update: RegisterUpdate):
         """Server callback, may be called from any thread."""
@@ -345,6 +366,7 @@ def main():
     window = MainWindow(rtu_server)
 
     rtu_server.subscribe(window.on_register_update)
+    rtu_server.subscribe_status(window.on_status_change)
 
     app.aboutToQuit.connect(rtu_server.stop)
     if data_logger is not None:

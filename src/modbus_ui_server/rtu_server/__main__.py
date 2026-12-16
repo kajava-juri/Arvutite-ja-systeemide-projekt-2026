@@ -65,22 +65,18 @@ def main():
 
     args = parser.parse_args()
 
-    try:
-        # Opening the port retries forever, so Ctrl+C here still uses the default KeyboardInterrupt
-        rtu_server = ModbusRtuUIServer(
-            port=args.port,
-            slave_id=args.slave_id,
-            block=BLOCK,
-            start_addr=START_ADDR,
-            num_regs=NUM_REGS,
-            baudrate=args.baudrate,
-            parity=parity_from_string(args.parity),
-            stopbits=args.stopbits,
-            initial_config={"mode": MODE_BY_NAME[args.mode], "config_setpoint": args.config_setpoint},
-        )
-    except KeyboardInterrupt:
-        print("Exiting...")
-        return
+    # The serial port is opened in the background by start(), so this doesn't block
+    rtu_server = ModbusRtuUIServer(
+        port=args.port,
+        slave_id=args.slave_id,
+        block=BLOCK,
+        start_addr=START_ADDR,
+        num_regs=NUM_REGS,
+        baudrate=args.baudrate,
+        parity=parity_from_string(args.parity),
+        stopbits=args.stopbits,
+        initial_config={"mode": MODE_BY_NAME[args.mode], "config_setpoint": args.config_setpoint},
+    )
 
     # rtu_server.subscribe(test_callback)
 

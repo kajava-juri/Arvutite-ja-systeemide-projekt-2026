@@ -12,13 +12,12 @@ added request logging hooks and register decoding via REGISTER_MAP.
 
 from collections.abc import Callable
 from dataclasses import dataclass
-import time
 
 import modbus_tk
 import modbus_tk.defines as cst
 from modbus_tk import modbus_rtu
 from modbus_tk.hooks import install_hook
-from modbus_tk.modbus import ModbusBlock
+from modbus_tk.modbus import Databank, ModbusBlock
 import serial
 from .registers import (
     CONFIG_BLOCK, CONFIG_NUM_REGS, CONFIG_REGISTER_MAP, CONFIG_START_ADDR,
@@ -35,6 +34,8 @@ class RegisterUpdate:
     unit: str
 
 UpdateCallback = Callable[[RegisterUpdate], None]
+# (connected, human-readable message)
+StatusCallback = Callable[[bool, str], None]
 
 def to_int16(raw: int) -> int:
     return raw - 0x10000 if raw & 0x8000 else raw
@@ -58,30 +59,93 @@ class ModbusRtuUIServer:
         self._maps_by_block: dict[int, tuple[dict[str, Register], dict[int, str]]] = {}
         self._stop_lock = threading.Lock()
         self._stopped = False
+        # Set by stop() to end the port retry loop early
+        self._stop_event = threading.Event()
+        self._connect_thread: threading.Thread | None = None
 
         self._callbacks = []
+        self._status_callbacks: list[StatusCallback] = []
+        self._status_lock = threading.Lock()
+        self._status: tuple[bool, str] = (False, f"Waiting for {self.port}...")
 
         # install_hook("modbus_rtu.RtuServer.after_read", self.handle_raw_request);
         # install_hook("modbus.Slave.handle_write_single_register_request", self.handle_write_single_register)
         install_hook("modbus.ModbusBlock.setitem", self.handle_set_item)
 
         self.logger = modbus_tk.utils.create_logger(name="console", record_format="%(message)s")
-        self.server = modbus_rtu.RtuServer(self.open_serial_with_retry(), error_on_missing_slave=False)
+        # Registers live in the databank, so they can be read and written before the
+        # serial port exists. The RtuServer is created around it once the port opens.
+        self._databank = Databank(error_on_missing_slave=False)
+        self.server: modbus_rtu.RtuServer | None = None
 
-    def open_serial_with_retry(self, delay=1):
+    def open_serial_with_retry(self, delay=1) -> serial.Serial | None:
+        """Keep trying to open the port. Returns None if stop() was called first."""
         ser = serial.Serial()
         ser.port = self.port
         ser.baudrate = self.baudrate
         ser.parity = self.parity
         ser.bytesize = 8
         ser.stopbits = self.stopbits
-        while True:
+        while not self._stop_event.is_set():
             try:
                 ser.open()
                 return ser
             except serial.SerialException as e:
                 self.logger.error(f"Failed to open serial port {self.port}: {e}. Retrying in {delay} seconds...")
-            time.sleep(delay)
+            self._stop_event.wait(delay)
+        return None
+
+    def _connect(self):
+        """Background thread: wait for the port, then start serving on it."""
+        self._set_status(False, f"Waiting for {self.port}...")
+        ser = self.open_serial_with_retry()
+        if ser is None:
+            return
+        # Under the stop lock, so stop() either sees the server and stops it,
+        # or has already run and the port is closed here instead
+        with self._stop_lock:
+            if self._stopped:
+                ser.close()
+                return
+            try:
+                self.server = modbus_rtu.RtuServer(ser, databank=self._databank)
+                self.server.start()
+            except Exception as e:
+                self.logger.error(f"Failed to start Modbus server on {self.port}: {e}")
+                ser.close()
+                self._set_status(False, f"Error on {self.port}: {e}")
+                return
+        self.logger.info(f"Serial port {self.port} opened")
+        self._set_status(True, f"Connected to {self.port}")
+
+    def _set_status(self, connected: bool, message: str) -> None:
+        with self._status_lock:
+            self._status = (connected, message)
+            callbacks = list(self._status_callbacks)
+        for callback in callbacks:
+            try:
+                callback(connected, message)
+            except Exception as e:
+                self.logger.error(f"Error in status callback {callback}: {e}")
+
+    @property
+    def connected(self) -> bool:
+        return self._status[0]
+
+    def subscribe_status(self, callback: StatusCallback):
+        """Get (connected, message) on every connection change. Called once right away
+        with the current status, so no change is missed. May be called from any thread."""
+        with self._status_lock:
+            self._status_callbacks.append(callback)
+            connected, message = self._status
+        callback(connected, message)
+
+        def unsubscribe():
+            with self._status_lock:
+                if callback in self._status_callbacks:
+                    self._status_callbacks.remove(callback)
+
+        return unsubscribe
 
     def handle_raw_request(self, args):
         """Full frame from the wire: [addr][PDU...][CRC lo][CRC hi]"""
@@ -148,21 +212,23 @@ class ModbusRtuUIServer:
         try:
             self.logger.info("running...")
 
-            slave = self.server.add_slave(self.slave_id)
+            slave = self._databank.add_slave(self.slave_id)
             slave.add_block(self.block, cst.HOLDING_REGISTERS, self.start_addr, self.num_regs)
             slave.add_block(CONFIG_BLOCK, cst.ANALOG_INPUTS, CONFIG_START_ADDR, CONFIG_NUM_REGS)
             self._slave = slave
 
             for block_name, reg_map in ((self.block, REGISTER_MAP), (CONFIG_BLOCK, CONFIG_REGISTER_MAP)):
-                block = slave._get_block(block_name)  # modbus_tk has no public lookup for the block object
+                block = slave._get_block(block_name)  # modbus_tk has no public lookup for the block object         
                 name_by_offset = {reg.offset_addr: name for name, reg in reg_map.items()}
                 self._maps_by_block[id(block)] = (reg_map, name_by_offset)
 
             for name, value in self._initial_config.items():
                 self.set_config(name, value)
 
-            # Start serving only once the blocks exist, so early requests aren't rejected
-            self.server.start()
+            # Start serving only once the blocks exist, so early requests aren't rejected.
+            # The port is opened in the background so callers (the GUI) don't block on it.
+            self._connect_thread = threading.Thread(target=self._connect, name="serial-connect", daemon=True)
+            self._connect_thread.start()
 
         except Exception as e:
             self.logger.error(e)
@@ -173,8 +239,13 @@ class ModbusRtuUIServer:
             if self._stopped:
                 return
             self._stopped = True
+            self._stop_event.set()
+            server = self.server
         self.logger.info("stopping...")
-        self.server.stop()
+        if server is not None:
+            server.stop()
+        if self._connect_thread is not None:
+            self._connect_thread.join(timeout=2)
 
     @staticmethod
     def _decode_value(raw_value: int, register: Register) -> int | float:
